@@ -1,0 +1,3 @@
+🧩 modules/requests.php — თანამშრომლის შექმნა/ნახვა
+🧩 modules/types.php — ტიპები & ფლოუ (მოდერატორი/Admin)
+🧩 modules/approvals.php — დამტკიცებების პანელი (Manager/Director/HR ხედავს „თავის რიგს“)
