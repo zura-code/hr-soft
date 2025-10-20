@@ -1,10 +1,53 @@
-<?php
+<?php 
 login_required();
 if (!can('moderator.panel')) { http_response_code(403); echo "<h3>403 — ნებართვა აკლია</h3>"; return; }
 
 $pdo = db();
 
-/** Handle save */
+/** ---------------- Seed missing permissions (idempotent) ---------------- */
+function seed_permissions(PDO $pdo, array $items): array {
+  $inserted = [];
+  $sel = $pdo->prepare("SELECT COUNT(*) FROM permissions WHERE code=?");
+  $ins = $pdo->prepare("INSERT INTO permissions (code,label) VALUES (?,?)");
+  foreach ($items as $code => $label) {
+    try {
+      $sel->execute([$code]);
+      if ((int)$sel->fetchColumn() === 0) {
+        $ins->execute([$code, $label]);
+        $inserted[] = $code;
+      }
+    } catch (Throwable $e) {
+      // ჩუმად გავიაროთ; UI-ში მაინც დაგვიტვირთავს უკვე რაც არის
+    }
+  }
+  return $inserted;
+}
+
+// HR Archive perms + Shifts perms (including finer-grained) to ensure
+$seeded = seed_permissions($pdo, [
+  'hr.archive.view'       => 'HR არქივის ნახვა',
+  'hr.archive.export'     => 'HR არქივის ექსპორტი/ბეჭდვა',
+  'hr.archive.manage'     => 'HR არქივის მართვა',
+
+  // --- Shifts (დასწრების მოდული) ---
+  'shift.clock.self'      => 'Shifts: ჩემი ცვლა (დაწყება/შესვენება/დასრულება)',
+  'shift.assign'          => 'Shifts: ცვლების განრიგი/ქსელი (HR-Assistant)',
+  'shift.report.full'     => 'Shifts: HR სრული რეპორტი',
+  'shift.report.team'     => 'Shifts: მენეჯერის რეპორტი (მხოლოდ საკუთარი გუნდი)',
+
+  // --- OPTIONAL finer-grained controls (Phase 11/12/8 support) ---
+  'shift.excuse.manage'   => 'Shifts: საპატიო სტატუსის მართვა (Excused toggle)',
+  'shift.report.export'   => 'Shifts: რეპორტის ექსპორტი (CSV/XLS)',
+  'shift.settings.manage' => 'Shifts: პარამეტრების მართვა (Grace minutes)',
+]);
+
+if ($seeded) {
+  echo "<div class='alert' style='background:#ecfdf5;border-color:#bbf7d0;color:#065f46'>
+          დამატდა ნებართვები: ".htmlspecialchars(implode(', ', $seeded))."
+        </div>";
+}
+
+/** ---------------- Handle save ---------------- */
 if (is_post() && isset($_POST['role_id'])) {
   $role_id = (int)$_POST['role_id'];
   $perm_ids = array_map('intval', $_POST['perm_ids'] ?? []);
@@ -20,6 +63,7 @@ if (is_post() && isset($_POST['role_id'])) {
     }
     $pdo->commit();
 
+    // თუ საკუთარი როლია — გადავკითხოთ session ნებართვები
     $me = current_user();
     if ($me && (int)$me['role_id'] === $role_id) refresh_permissions();
 
@@ -30,7 +74,7 @@ if (is_post() && isset($_POST['role_id'])) {
   }
 }
 
-/** Load roles & permissions */
+/** ---------------- Load roles & permissions ---------------- */
 $roles = $pdo->query("SELECT id,name FROM roles ORDER BY name")->fetchAll();
 $perms = $pdo->query("SELECT id,code,label FROM permissions ORDER BY code")->fetchAll();
 
@@ -42,7 +86,7 @@ if ($selectedRole) {
   $cur = array_map(fn($r)=> (int)$r['permission_id'], $st->fetchAll());
 }
 
-/** Group by prefix */
+/** ---------------- Group by prefix ---------------- */
 $groups = [];
 foreach ($perms as $p) {
   $code = $p['code'];
@@ -55,6 +99,20 @@ foreach ($perms as $p) {
 ksort($groups);
 ?>
 <h2 class="m0 mb12">Moderator Panel</h2>
+<p style="margin:8px 0 16px;color:#64748B">
+  Queue-ის (დასადასტურებელი) ნახვა ექნებათ იმ როლებს, ვისაც ჩართულია
+  <code>approvals.view</code>.<br>
+  FORCE ქმედებები (დამტკიცება/უარყოფა/დახურვა) გამოჩნდება მხოლოდ იმ როლებისთვის,
+  ვისაც ჩართულია <code>approvals.force</code>.<br>
+  HR არქივი ჩნდება <code>hr.archive.view</code> ჩართვის შემდეგ; ექსპორტი/ბეჭდვა — <code>hr.archive.export</code>.<br>
+  <b>Shifts</b> მოდული: თანამშრომლის clock — <code>shift.clock.self</code>;
+  Planner/ქსელი — <code>shift.assign</code>;
+  სრული რეპორტი — <code>shift.report.full</code>;
+  გუნდის რეპორტი — <code>shift.report.team</code>.<br>
+  (Optional) Excused-ის მართვა — <code>shift.excuse.manage</code>;
+  ექსპორტი — <code>shift.report.export</code>;
+  Grace პარამეტრი — <code>shift.settings.manage</code>.
+</p>
 
 <form method="get" class="row mb12">
   <input type="hidden" name="page" value="moderator">
@@ -70,7 +128,7 @@ ksort($groups);
   </div>
   <div class="col">
     <label>ფილტრი (კოდი/ლეიბლი)</label>
-    <input id="permFilter" placeholder="მაგ: approvals, users.manage, export ...">
+    <input id="permFilter" placeholder="მაგ: approvals, users.manage, hr.archive, shift ...">
   </div>
 </form>
 

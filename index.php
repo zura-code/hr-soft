@@ -1,26 +1,40 @@
 <?php
+ob_start(); // ← ჩავსვით თავში, სანამ რაიმეს გამოტანას დავიწყებთ
+
 require __DIR__ . '/core.php';
 login_required();
+
 $user = current_user();
 
-/** Define pages with required permission code */
+/** ნავიგაციის მასივი (permissions-guarded) */
 $nav = [
-  ['code'=>'profile', 'label'=>'პროფილი', 'perm'=>'view.dashboard'],
-
   ['code'=>'dashboard',    'label'=>'მთავარი',          'perm'=>'view.dashboard'],
   ['code'=>'admin_users',  'label'=>'მომხმარებლები',    'perm'=>'users.manage'],
   ['code'=>'roles',        'label'=>'როლები',           'perm'=>'roles.manage'],
   ['code'=>'permissions',  'label'=>'პერმიშენები',      'perm'=>'permissions.manage'],
   ['code'=>'moderator',    'label'=>'მოდერატორი',       'perm'=>'moderator.panel'],
   ['code'=>'types',        'label'=>'ტიპები & ფლოუ',    'perm'=>'types.manage'],
+  ['code'=>'hr_archive',   'label'=>'HR არქივი',        'perm'=>'hr.archive.view'],
+
+  // ✅ add as a normal item (ერთ-ერთი უფლება მაინც რომ ჰქონდეს user-ს, გამოჩნდება)
+  ['code'=>'shifts', 'label'=>'Shifts', 'perm'=>'shift.clock.self|shift.assign|shift.report.full|shift.report.team'],
+
   ['code'=>'requests',     'label'=>'განაცხადები',       'perm'=>'requests.view.mine'],
   ['code'=>'approvals',    'label'=>'დამტკიცებები',     'perm'=>'approvals.view'],
-  ['code'=>'export',       'label'=>'ბეჭდვა (HR)',      'perm'=>'requests.export.pdf'],
+  ['code'=>'profile',      'label'=>'პროფილი',          'perm'=>'view.dashboard'],
 ];
 
 
-$page = $_GET['page'] ?? 'dashboard';
+$page  = $_GET['page'] ?? 'dashboard';
+
+/* ვალიდური კოდების აგება: ნავიგაციის კოდები + შიდა გვერდები (რომლებიც ნავში არ ჩანს) */
 $valid = array_column($nav, 'code');
+$valid = array_merge($valid, [
+  'request_view','request_print',
+  'requests_index','requests_queue',
+  'requests_submit',          // ← ეს ხაზი აუცილებლად
+]);
+
 if (!in_array($page, $valid, true)) $page = 'dashboard';
 ?>
 <!doctype html>
@@ -28,57 +42,46 @@ if (!in_array($page, $valid, true)) $page = 'dashboard';
 <head>
   <meta charset="utf-8">
   <title>HR Self-Service</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
   <link rel="stylesheet" href="design.php">
 </head>
 <body class="bg">
-  <div class="header">
-    <div class="brand">HR Self-Service</div>
-    <div class="right">
-      <span class="badge"><?=htmlspecialchars($user['role_name'])?></span>
-      &nbsp;<?=htmlspecialchars($user['full_name'])?> |
-      <a href="logout.php" onclick="event.preventDefault(); document.getElementById('lo').submit();">გამოსვლა</a>
+
+  <!-- Header -->
+  <header class="header">
+    <div class="header-left">
+      <!-- ბურგერი: მობილურისთვის off-canvas sidebar გახსნა/დახურვა -->
+      <button class="sb-burger" onclick="document.body.classList.toggle('sb-pinned')" aria-label="Toggle menu">☰</button>
+      <a href="?page=dashboard" class="logo">HR Self-Service</a>
+    </div>
+    <div class="header-right">
+      <span class="badge"><?=htmlspecialchars($user['role_name'] ?? '')?></span>
+      <span class="uname"><?=htmlspecialchars($user['full_name'] ?? ($user['username'] ?? 'User'))?></span>
+      <a href="logout.php" class="logout" onclick="event.preventDefault(); document.getElementById('lo').submit();">გამოსვლა</a>
       <form id="lo" method="post" action="logout.php" style="display:none"></form>
     </div>
-  </div>
+  </header>
 
-  <!-- Desktop nav -->
-  <nav>
-    <div class="nav-inner">
-      <?php
-      // Example dropdown grouping (optional visual): Admin-only sees a dropdown for "Admin"
-      $isAdmin = is_admin();
-      foreach ($nav as $item) {
-        if (can($item['perm'])) {
-          $active = $page===$item['code'] ? 'active' : '';
-          echo '<a class="btn '.$active.'" href="?page='.$item['code'].'">'.htmlspecialchars($item['label']).'</a>';
-        }
-      }
-      ?>
-    </div>
-  </nav>
-
-  <!-- Mobile nav (hamburger) -->
-  <div class="topnav">
-    <details>
-      <summary>მენიუ</summary>
-      <div class="stack" style="margin-top:8px">
-        <?php foreach ($nav as $item): ?>
-          <?php if (can($item['perm'])): ?>
-            <a class="btn <?= $page===$item['code']?'active':'' ?>" href="?page=<?=$item['code']?>"><?=htmlspecialchars($item['label'])?></a>
-          <?php endif; ?>
-        <?php endforeach; ?>
+  <!-- Layout: Sidebar + Main -->
+  <div class="layout">
+    <?php
+      // Sidebar-ს ვაძლევ იგივე $nav მასივს და აქტიურ გვერდს
+      $__NAV = $nav; $__ACTIVE = $page;
+      include __DIR__ . '/partials/sidebar.php';
+    ?>
+    <main class="main">
+      <div class="container">
+        <div class="card">
+          <?php
+            $path = __DIR__ . "/modules/{$page}.php";
+            if (is_file($path)) { include $path; }
+            else { echo "<p>მოდული ვერ მოიძებნა.</p>"; }
+          ?>
+        </div>
       </div>
-    </details>
+    </main>
   </div>
 
-  <div class="container">
-    <div class="card">
-      <?php
-        $path = __DIR__ . "/modules/{$page}.php";
-        if (is_file($path)) { include $path; }
-        else { echo "<p>მოდული ვერ მოიძებნა.</p>"; }
-      ?>
-    </div>
-  </div>
 </body>
+<?php ob_end_flush(); // ← ჩავასრულეთ ბუფერის გამოშვება HTML-ის დახურვის წინ ?>
 </html>
